@@ -289,3 +289,346 @@ export default function UsersPage() {
   );
 }
 ```
+
+---
+
+## 8. Dashboard KPI Cards Component (`components/DashboardKpiCards.tsx`)
+
+Fetches live metrics from `GET /api/timber/summary` and renders all 6 KPI cards with a clean blue-and-slate palette.
+
+```tsx
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { DashboardSummary } from "@/types/timber";
+
+export default function DashboardKpiCards({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+  const [summary, setSummary] = useState<DashboardSummary null |>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch<DashboardSummary>("/api/timber/summary")
+      .then(setSummary)
+      .catch((err) => setError(err.message));
+  }, [refreshTrigger]);
+
+  if (error) {
+    return <div className="rounded-lg bg-red-50 p-4 text-sm text-red-600">{error}</div>;
+  }
+
+  if (!summary) {
+    return <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">Loading KPIs...</div>;
+  }
+
+  const cards = [
+    { label: "Total Timber Varieties", value: summary.totalItems.toString(), accent: "border-blue-600" },
+    { label: "Total Yard Volume", value: `${summary.totalCubicFt.toFixed(2)} cu.ft`, accent: "border-sky-600" },
+    { label: "Total Stock Valuation", value: `LKR ${summary.totalStockValue.toLocaleString()}`, accent: "border-indigo-600" },
+    { label: "Low Stock Alerts (≤ 25 cu.ft)", value: summary.lowStockCount.toString(), accent: "border-amber-500" },
+    { label: "Total Stock-In (Purchases)", value: `LKR ${summary.totalStockInAmount.toLocaleString()}`, accent: "border-emerald-600" },
+    { label: "Total Stock-Out (Sales)", value: `LKR ${summary.totalStockOutAmount.toLocaleString()}`, accent: "border-slate-700" },
+  ];
+
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {cards.map((card) => (
+        <div
+          key={card.label}
+          className={`rounded-xl border-l-4 ${card.accent} bg-white p-5 shadow-sm ring-1 ring-slate-200`}
+        >
+          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{card.label}</p>
+          <p className="mt-2 text-2xl font-bold text-slate-900">{card.value}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+```
+
+---
+
+## 9. Stock In / Stock Out Modal (`components/StockMovementModal.tsx`)
+
+Connects to `POST /api/timber/{id}/stock-in` and `POST /api/timber/{id}/stock-out` with automatic audit logging.
+
+```tsx
+"use client";
+
+import { useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { TimberItem } from "@/types/timber";
+
+interface StockMovementModalProps {
+  item: TimberItem;
+  type: "STOCK_IN" | "STOCK_OUT";
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+export default function StockMovementModal({
+  item,
+  type,
+  onClose,
+  onSuccess,
+}: StockMovementModalProps) {
+  const [quantityCubicFt, setQuantityCubicFt] = useState("");
+  const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+
+    const endpoint =
+      type === "STOCK_IN"
+        ? `/api/timber/${item.id}/stock-in`
+        : `/api/timber/${item.id}/stock-out`;
+
+    try {
+      await apiFetch(endpoint, {
+        method: "POST",
+        body: JSON.stringify({
+          quantityCubicFt: parseFloat(quantityCubicFt),
+          notes,
+        }),
+      });
+      onSuccess();
+      onClose();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Transaction failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+        <h3 className="text-lg font-semibold text-slate-900">
+          {type === "STOCK_IN" ? "Record Stock In" : "Record Stock Out"} — {item.species}
+        </h3>
+        <p className="mt-1 text-sm text-slate-500">
+          Available Stock: <span className="font-semibold text-slate-800">{item.volumeCubicFt} cu.ft</span>
+        </p>
+
+        {error && <div className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-600">{error}</div>}
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-700">Quantity (cu.ft)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              value={quantityCubicFt}
+              onChange={(e) => setQuantityCubicFt(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700">Notes / Reference</label>
+            <input
+              type="text"
+              placeholder="e.g., Sawmill delivery or Customer invoice #104"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {submitting ? "Saving..." : "Confirm"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## 10. Paginated Timber Inventory Table (`components/TimberInventoryTable.tsx`)
+
+Connects to `GET /api/timber` with pagination, species search, Stock In/Out triggers, and Admin-only delete (`DELETE /api/timber/{id}`).
+
+```tsx
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { TimberItem } from "@/types/timber";
+import StockMovementModal from "./StockMovementModal";
+
+interface PageResponse<T> {
+  content: T[];
+  totalPages: number;
+  number: number;
+}
+
+export default function TimberInventoryTable({ onDataChanged }: { onDataChanged: () => void }) {
+  const { isAdmin } = useAuth();
+  const [items, setItems] = useState<TimberItem[]>([]);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [speciesFilter, setSpeciesFilter] = useState("");
+  const [modalState, setModalState] = useState<{
+    item: TimberItem;
+    type: "STOCK_IN" | "STOCK_OUT";
+  } | null>(null);
+
+  const loadItems = useCallback(async () => {
+    const params = new URLSearchParams({
+      page: page.toString(),
+      size: "10",
+    });
+    if (speciesFilter.trim()) params.append("species", speciesFilter.trim());
+
+    const res = await apiFetch<PageResponse<TimberItem> | TimberItem[]>(`/api/timber?${params}`);
+    if (Array.isArray(res)) {
+      setItems(res);
+      setTotalPages(1);
+    } else {
+      setItems(res.content);
+      setTotalPages(res.totalPages || 1);
+    }
+  }, [page, speciesFilter]);
+
+  useEffect(() => {
+    loadItems();
+  }, [loadItems]);
+
+  const handleDelete = async (id: number) => {
+    if (!confirm("Are you sure you want to delete this timber item?")) return;
+    await apiFetch(`/api/timber/${id}`, { method: "DELETE" });
+    loadItems();
+    onDataChanged();
+  };
+
+  return (
+    <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+      <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <h2 className="text-lg font-semibold text-slate-900">Timber Inventory</h2>
+        <input
+          type="text"
+          placeholder="Filter by species (e.g. Teak)..."
+          value={speciesFilter}
+          onChange={(e) => {
+            setPage(0);
+            setSpeciesFilter(e.target.value);
+          }}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+        />
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+            <tr>
+              <th className="px-4 py-3">Species</th>
+              <th className="px-4 py-3">Grade</th>
+              <th className="px-4 py-3">Dimensions</th>
+              <th className="px-4 py-3">Volume (cu.ft)</th>
+              <th className="px-4 py-3">Unit Price (LKR)</th>
+              <th className="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {items.map((item) => (
+              <tr key={item.id} className="hover:bg-slate-50">
+                <td className="px-4 py-3 font-medium text-slate-900">{item.species}</td>
+                <td className="px-4 py-3 text-slate-600">{item.grade}</td>
+                <td className="px-4 py-3 text-slate-600">{item.dimensions}</td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      item.volumeCubicFt <= 25
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-blue-50 text-blue-700"
+                    }`}
+                  >
+                    {item.volumeCubicFt} cu.ft
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-slate-700">{item.unitPrice.toLocaleString()}</td>
+                <td className="px-4 py-3 text-right space-x-2">
+                  <button
+                    onClick={() => setModalState({ item, type: "STOCK_IN" })}
+                    className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                  >
+                    + In
+                  </button>
+                  <button
+                    onClick={() => setModalState({ item, type: "STOCK_OUT" })}
+                    className="rounded bg-slate-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                  >
+                    - Out
+                  </button>
+                  {isAdmin && (
+                    <button
+                      onClick={() => handleDelete(item.id)}
+                      className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
+        <span>
+          Page {page + 1} of {totalPages}
+        </span>
+        <div className="space-x-2">
+          <button
+            disabled={page === 0}
+            onClick={() => setPage((p) => p - 1)}
+            className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <button
+            disabled={page + 1 >= totalPages}
+            onClick={() => setPage((p) => p + 1)}
+            className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+
+      {modalState && (
+        <StockMovementModal item="{modalState.item}" onClose="{()" type="{modalState.type}"> setModalState(null)}
+          onSuccess={() => {
+            loadItems();
+            onDataChanged();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+```
