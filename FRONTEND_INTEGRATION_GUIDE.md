@@ -141,10 +141,10 @@ interface AuthContextType {
   logout: () => void;
 }
 
-const AuthContext = createContext<AuthContextType undefined |>(undefined);
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile null |>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
@@ -188,7 +188,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider "ROLE_ADMIN", isAdmin: isLoading, login, logout, token, user, user?.role="==" value="{{" }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        isLoading,
+        isAdmin: user?.role === "ROLE_ADMIN",
+        login,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
@@ -283,7 +292,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 
 export default function UsersPage() {
   return (
-    <ProtectedRoute ROLE_ADMIN"]}" allowedRoles="{[">
+    <ProtectedRoute allowedRoles={["ROLE_ADMIN"]}>
       <div>Admin User Management Content</div>
     </ProtectedRoute>
   );
@@ -304,7 +313,7 @@ import { apiFetch } from "@/lib/api";
 import { DashboardSummary } from "@/types/timber";
 
 export default function DashboardKpiCards({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
-  const [summary, setSummary] = useState<DashboardSummary null |>(null);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -621,13 +630,358 @@ export default function TimberInventoryTable({ onDataChanged }: { onDataChanged:
       </div>
 
       {modalState && (
-        <StockMovementModal item="{modalState.item}" onClose="{()" type="{modalState.type}"> setModalState(null)}
+        <StockMovementModal
+          item={modalState.item}
+          type={modalState.type}
+          onClose={() => setModalState(null)}
           onSuccess={() => {
             loadItems();
             onDataChanged();
           }}
         />
       )}
+    </div>
+  );
+}
+```
+
+---
+
+## 11. Audit Transaction History Table (`components/TransactionHistoryTable.tsx`)
+
+Connects to `GET /api/timber/transactions` with pagination to display every `STOCK_IN` and `STOCK_OUT` audit record along with the user who performed it.
+
+```tsx
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { StockTransaction } from "@/types/timber";
+
+interface PageResponse<T> {
+  content: T[];
+  totalPages: number;
+  number: number;
+}
+
+export default function TransactionHistoryTable({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+  const [transactions, setTransactions] = useState<StockTransaction[]>([]);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+
+  const loadTransactions = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        page: page.toString(),
+        size: "10",
+      });
+      const res = await apiFetch<PageResponse<StockTransaction> | StockTransaction[]>(
+        `/api/timber/transactions?${params}`
+      );
+      if (Array.isArray(res)) {
+        setTransactions(res);
+        setTotalPages(1);
+      } else {
+        setTransactions(res.content);
+        setTotalPages(res.totalPages || 1);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [page]);
+
+  useEffect(() => {
+    loadTransactions();
+  }, [loadTransactions, refreshTrigger]);
+
+  return (
+    <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-slate-900">Stock Audit Trail</h2>
+        <span className="text-xs text-slate-500">Latest movements first</span>
+      </div>
+
+      {loading ? (
+        <p className="py-6 text-center text-sm text-slate-500">Loading audit logs...</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+              <tr>
+                <th className="px-4 py-3">Date & Time</th>
+                <th className="px-4 py-3">Species</th>
+                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">Volume (cu.ft)</th>
+                <th className="px-4 py-3">Total (LKR)</th>
+                <th className="px-4 py-3">Performed By</th>
+                <th className="px-4 py-3">Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {transactions.map((tx) => (
+                <tr key={tx.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 text-slate-600">
+                    {new Date(tx.timestamp).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 font-medium text-slate-900">{tx.species}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        tx.transactionType === "STOCK_IN"
+                          ? "bg-blue-50 text-blue-700"
+                          : "bg-slate-200 text-slate-800"
+                      }`}
+                    >
+                      {tx.transactionType === "STOCK_IN" ? "STOCK IN" : "STOCK OUT"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">{tx.quantityCubicFt}</td>
+                  <td className="px-4 py-3 font-medium text-slate-900">
+                    {tx.totalAmount.toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">{tx.performedBy}</td>
+                  <td className="px-4 py-3 text-slate-500">{tx.notes || "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
+        <span>
+          Page {page + 1} of {totalPages}
+        </span>
+        <div className="space-x-2">
+          <button
+            disabled={page === 0}
+            onClick={() => setPage((p) => p - 1)}
+            className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <button
+            disabled={page + 1 >= totalPages}
+            onClick={() => setPage((p) => p + 1)}
+            className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+---
+
+## 12. Admin User Management Component (`components/AdminUserManagement.tsx`)
+
+Wrap this component inside `<ProtectedRoute ROLE_ADMIN"]}" allowedRoles="{[">`. Connects to `GET /api/auth/users`, `POST /api/auth/register`, `PATCH /api/auth/users/{id}/reset-password`, and `DELETE /api/auth/users/{id}`.
+
+```tsx
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { UserProfile } from "@/types/timber";
+
+export default function AdminUserManagement() {
+  const { user: currentUser } = useAuth();
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<"YARD_MANAGER" | "ADMIN">("YARD_MANAGER");
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadUsers = async () => {
+    const list = await apiFetch<UserProfile[]>("/api/auth/users");
+    setUsers(list);
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setFeedback(null);
+
+    try {
+      await apiFetch("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ username, password, role }),
+      });
+      setUsername("");
+      setPassword("");
+      setFeedback({ type: "ok", text: `User '${username}' registered successfully.` });
+      loadUsers();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to register user",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (id: number, targetUsername: string) => {
+    const newPassword = prompt(`Enter new password for '${targetUsername}':`);
+    if (!newPassword || !newPassword.trim()) return;
+
+    try {
+      const res = await apiFetch<{ message: string }>(`/api/auth/users/${id}/reset-password`, {
+        method: "PATCH",
+        body: JSON.stringify({ newPassword }),
+      });
+      setFeedback({ type: "ok", text: res.message });
+    } catch (err: unknown) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Password reset failed",
+      });
+    }
+  };
+
+  const handleDeleteUser = async (id: number, targetUsername: string) => {
+    if (!confirm(`Delete user '${targetUsername}' permanently?`)) return;
+
+    try {
+      const res = await apiFetch<{ message: string }>(`/api/auth/users/${id}`, {
+        method: "DELETE",
+      });
+      setFeedback({ type: "ok", text: res.message });
+      loadUsers();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to delete user",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {feedback && (
+        <div
+          className={`rounded-lg p-3 text-sm ${
+            feedback.type === "ok"
+              ? "bg-blue-50 text-blue-800 ring-1 ring-blue-200"
+              : "bg-red-50 text-red-700 ring-1 ring-red-200"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Register New User Form */}
+      <form
+        onSubmit={handleRegister}
+        className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200"
+      >
+        <h2 className="mb-4 text-lg font-semibold text-slate-900">Register New Staff Account</h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          <input
+            type="text"
+            placeholder="Username"
+            required
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+          />
+          <input
+            type="password"
+            placeholder="Temporary Password"
+            required
+            minLength={6}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+          />
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as "YARD_MANAGER" | "ADMIN")}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+          >
+            <option value="YARD_MANAGER">Yard Manager</option>
+            <option value="ADMIN">Admin</option>
+          </select>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {submitting ? "Creating..." : "Create User"}
+          </button>
+        </div>
+      </form>
+
+      {/* Registered Users Table */}
+      <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+        <h2 className="mb-4 text-lg font-semibold text-slate-900">System Users</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+              <tr>
+                <th className="px-4 py-3">ID</th>
+                <th className="px-4 py-3">Username</th>
+                <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {users.map((u) => {
+                const isSelf = u.username === currentUser?.username;
+                return (
+                  <tr key={u.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 text-slate-500">{u.id}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      {u.username}{" "}
+                      {isSelf && (
+                        <span className="ml-1 rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-700">
+                          You
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                        {u.role}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-2">
+                      {u.id && (
+                        <>
+                          <button
+                            onClick={() => handleResetPassword(u.id!, u.username)}
+                            className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Reset Password
+                          </button>
+                          {!isSelf && (
+                            <button
+                              onClick={() => handleDeleteUser(u.id!, u.username)}
+                              className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
